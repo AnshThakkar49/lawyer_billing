@@ -41,7 +41,7 @@ if secret("DATABASE_URL"):  # hosted deployments keep it in secrets
 from utils import db
 from utils.amount_words import amount_to_words
 from utils.bill_text import file_name, money
-from utils.email_draft import email_draft
+from utils.email_share import email_button_html
 from utils.pdf_generator import generate_pdf
 from utils.preview import pdf_pages, print_button_html
 from utils.word_generator import generate_word
@@ -281,9 +281,7 @@ def preview():
                             "application/pdf", on_click="ignore", width="stretch")
     with print_col:
         st.iframe(print_button_html(pages), height=44)
-    st.download_button("✉ Email (Outlook draft with PDF)", email_draft(bill, pdf), file_name(bill, "eml"),
-                       "message/rfc822", on_click="ignore", width="stretch")
-    st.caption("Open the downloaded file, check the message in Outlook, then press Send.")
+    st.iframe(email_button_html(bill, pdf), height=80)
     for page in pages:
         with st.container(border=True):
             st.image(page, width="stretch")
