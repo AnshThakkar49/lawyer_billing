@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
 BANK_FIELDS = ["bank_name", "branch", "taluka", "district",
-               "account_type", "account_number", "ifsc"]
+               "account_type", "account_number", "ifsc", "email"]
 BILL_FIELDS = ["bill_no", "bill_year", "bill_date", *BANK_FIELDS,
                "subject", "client_name", "property_details", "items", "total"]
 

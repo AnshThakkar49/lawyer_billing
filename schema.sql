@@ -39,3 +39,7 @@ CREATE TABLE IF NOT EXISTS letterhead (
     id    INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     image BYTEA NOT NULL
 );
+
+-- Bank's email address, copied onto each bill.
+ALTER TABLE banks ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';

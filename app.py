@@ -2,6 +2,7 @@ import csv
 import hmac
 import io
 import os
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -40,6 +41,7 @@ if secret("DATABASE_URL"):  # hosted deployments keep it in secrets
 from utils import db
 from utils.amount_words import amount_to_words
 from utils.bill_text import file_name, money
+from utils.email_draft import email_draft
 from utils.pdf_generator import generate_pdf
 from utils.preview import pdf_pages, print_button_html
 from utils.word_generator import generate_word
@@ -82,12 +84,14 @@ def bank_inputs(key, bank=None):
             "Account type", ACCOUNT_TYPES, key=f"{key}_type",
             index=ACCOUNT_TYPES.index(bank["account_type"]) if bank.get("account_type") in ACCOUNT_TYPES else 0),
         "ifsc": left.text_input("IFSC (optional)", bank.get("ifsc", ""), key=f"{key}_ifsc", max_chars=11),
+        "email": right.text_input("Bank email (optional)", bank.get("email", ""), key=f"{key}_email", max_chars=100),
     }
     return {k: v.strip() for k, v in values.items()}
 
 
 def bank_complete(bank):
-    return all(bank[f] for f in ("bank_name", "branch", "account_number"))
+    email_ok = not bank["email"] or re.fullmatch(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", bank["email"])
+    return bool(email_ok) and all(bank[f] for f in ("bank_name", "branch", "account_number"))
 
 
 def csv_cell(value):
@@ -126,7 +130,7 @@ def dashboard():
                 if bank_complete(values):
                     db.update_bank(bank["id"], values)
                     st.rerun()
-                st.error("Bank name, branch and account number are required.")
+                st.error("Fill in bank name, branch and account number, and check the email address.")
             with remove.popover("Remove bank", width="stretch"):
                 st.write("Saved bills stay as they are.")
                 if st.button("Yes, remove", key=f"remove{bank['id']}"):
@@ -141,7 +145,7 @@ def dashboard():
                 db.add_bank(values)
                 state.add_id = state.get("add_id", 0) + 1
                 st.rerun()
-            st.error("Bank name, branch and account number are required.")
+            st.error("Fill in bank name, branch and account number, and check the email address.")
 
     st.subheader("Saved bills")
     text = st.text_input("Search by bill number, client or bank", key="search")
@@ -277,6 +281,9 @@ def preview():
                             "application/pdf", on_click="ignore", width="stretch")
     with print_col:
         st.iframe(print_button_html(pages), height=44)
+    st.download_button("✉ Email (Outlook draft with PDF)", email_draft(bill, pdf), file_name(bill, "eml"),
+                       "message/rfc822", on_click="ignore", width="stretch")
+    st.caption("Open the downloaded file, check the message in Outlook, then press Send.")
     for page in pages:
         with st.container(border=True):
             st.image(page, width="stretch")
