@@ -93,8 +93,11 @@ def generate_word(bill) -> bytes:
     if parts["tax_note"]:
         para()
         para(parts["tax_note"])
-    para()
-    centered(parts["footer"], 8)
+    section.footer_distance = Cm(1)
+    note = section.footer.paragraphs[0]
+    note.text = parts["footer"]
+    note.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    note.runs[0].font.size = Pt(8)
 
     buf = io.BytesIO()
     doc.save(buf)

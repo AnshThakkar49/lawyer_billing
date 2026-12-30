@@ -69,7 +69,10 @@ def generate_pdf(bill) -> bytes:
     story += [_p(line) for line in parts["account"]]
     if parts["tax_note"]:
         story += [gap, _p(parts["tax_note"])]
-    story += [Spacer(1, 1 * cm), _p(parts["footer"], SMALL)]
 
-    doc.build(story)
+    def footer(canvas, _doc):  # fixed at the bottom of every page
+        canvas.setFont("Helvetica", 8)
+        canvas.drawCentredString(A4[0] / 2, 1.2 * cm, parts["footer"])
+
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()
