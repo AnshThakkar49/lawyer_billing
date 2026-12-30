@@ -267,6 +267,7 @@ def preview():
     st.title(f"Bill {bill['bill_no']}/{bill['bill_year']}")
     st.caption("Saved.")
 
+    bill["letterhead"] = db.get_letterhead()
     pdf = generate_pdf(bill)
     pages = pdf_pages(pdf)
     word_col, pdf_col, print_col = st.columns(3)

@@ -33,3 +33,9 @@ CREATE TABLE IF NOT EXISTS bills (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (bill_year, bill_no)
 );
+
+-- Letterhead image (PNG). Kept in the database so it is not in the code repository.
+CREATE TABLE IF NOT EXISTS letterhead (
+    id    INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    image BYTEA NOT NULL
+);

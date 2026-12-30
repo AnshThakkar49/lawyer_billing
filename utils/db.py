@@ -57,6 +57,16 @@ def remove_bank(bank_id):
     _query("UPDATE banks SET active = FALSE WHERE id = %s", [bank_id])
 
 
+def get_letterhead():
+    rows = _query("SELECT image FROM letterhead WHERE id = 1")
+    return bytes(rows[0]["image"]) if rows else None
+
+
+def save_letterhead(png):
+    _query("INSERT INTO letterhead (id, image) VALUES (1, %s) "
+           "ON CONFLICT (id) DO UPDATE SET image = EXCLUDED.image", [png])
+
+
 def next_bill_no(year):
     return _query("SELECT COALESCE(MAX(bill_no), 0) + 1 AS n FROM bills WHERE bill_year = %s", [year])[0]["n"]
 

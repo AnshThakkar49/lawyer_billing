@@ -6,6 +6,7 @@ from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from utils.bill_text import bill_parts
@@ -38,7 +39,17 @@ def generate_pdf(bill) -> bytes:
     width = doc.width - 12  # the page frame pads 6pt on each side
     gap = Spacer(1, 0.3 * cm)
 
-    story = [Spacer(1, 3 * cm)]  # blank space for the letterhead
+    letterhead = bill.get("letterhead")
+    space = 3 * cm  # blank space for pre-printed paper
+    if letterhead:
+        image = ImageReader(io.BytesIO(letterhead))
+        image_width, image_height = image.getSize()
+        head_width = 19 * cm
+        head_height = head_width * image_height / image_width
+        head_top = A4[1] - 0.8 * cm
+        # Start the text just below the letterhead (top margin + frame padding).
+        space = max(0.8 * cm + head_height - 2 * cm - 6 + 0.5 * cm, 0)
+    story = [Spacer(1, space)]
     story += [gap, _p(parts["title"], TITLE), gap,
               _two_sides(parts["ref"], parts["date"], width), gap]
     story += [_p(line) for line in parts["to"]]
@@ -67,5 +78,11 @@ def generate_pdf(bill) -> bytes:
         canvas.setFont("Helvetica", 8)
         canvas.drawCentredString(A4[0] / 2, 1.2 * cm, parts["footer"])
 
-    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    def first_page(canvas, _doc):
+        if letterhead:
+            canvas.drawImage(image, (A4[0] - head_width) / 2, head_top - head_height,
+                             head_width, head_height)
+        footer(canvas, _doc)
+
+    doc.build(story, onFirstPage=first_page, onLaterPages=footer)
     return buf.getvalue()

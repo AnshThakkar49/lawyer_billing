@@ -41,8 +41,10 @@ def generate_word(bill) -> bytes:
         run.font.size = Pt(size)
         return p
 
-    for _ in range(5):  # blank space for the letterhead
-        para()
+    letterhead = bill.get("letterhead")
+    if not letterhead:
+        for _ in range(5):  # blank space for pre-printed paper
+            para()
     para()
     centered(parts["title"], 12, True)
     para()
@@ -83,6 +85,18 @@ def generate_word(bill) -> bytes:
     note.text = parts["footer"]
     note.alignment = WD_ALIGN_PARAGRAPH.CENTER
     note.runs[0].font.size = Pt(8)
+
+    if letterhead:
+        section.different_first_page_header_footer = True
+        section.header_distance = Cm(0.8)
+        head = section.first_page_header.paragraphs[0]
+        head.paragraph_format.left_indent = Cm(-2)  # 19 cm wide, centred on the page
+        head.paragraph_format.right_indent = Cm(-1.5)
+        head.add_run().add_picture(io.BytesIO(letterhead), width=Cm(19))
+        first = section.first_page_footer.paragraphs[0]
+        first.text = parts["footer"]
+        first.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        first.runs[0].font.size = Pt(8)
 
     buf = io.BytesIO()
     doc.save(buf)
