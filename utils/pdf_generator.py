@@ -41,9 +41,9 @@ def generate_pdf(bill) -> bytes:
     story += [gap, _p(parts["lead"]), gap]
 
     # One table row per item, so long bills continue on the next page.
-    rows = [[_p(amount, RIGHT), _p(text)] for amount, text in parts["items"]]
-    rows.append([_p(parts["total"], RIGHT), _p(parts["total_words"])])
-    items = Table(rows, colWidths=[3.5 * cm, width - 3.5 * cm])
+    rows = [[_p(text), _p(amount, RIGHT)] for amount, text in parts["items"]]
+    rows.append([_p(parts["total_words"]), _p(parts["total"], RIGHT)])
+    items = Table(rows, colWidths=[width - 3.5 * cm, 3.5 * cm])
     items.setStyle(TableStyle([
         ("BOX", (0, 0), (-1, -1), 0.5, colors.black),
         ("LINEAFTER", (0, 0), (0, -1), 0.5, colors.black),

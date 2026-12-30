@@ -48,15 +48,16 @@ def generate_word(bill) -> bytes:
     para(parts["lead"])
     para()
 
-    rows = [*parts["items"], (parts["total"], parts["total_words"])]
+    rows = [(text, amount) for amount, text in parts["items"]]
+    rows.append((parts["total_words"], parts["total"]))
     table = doc.add_table(rows=len(rows), cols=2)
     table.style = "Table Grid"
     table.autofit = False
-    for row, (amount, text) in zip(table.rows, rows):
-        for cell, value, width in zip(row.cells, (amount, text), (Cm(3.5), TEXT_WIDTH - Cm(3.5))):
+    for row, (text, amount) in zip(table.rows, rows):
+        for cell, value, width in zip(row.cells, (text, amount), (TEXT_WIDTH - Cm(3.5), Cm(3.5))):
             cell.width = width
             cell.text = value
-        row.cells[0].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        row.cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
 
     para()
     for line in parts["pay"]:
