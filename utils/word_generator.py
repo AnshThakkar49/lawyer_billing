@@ -2,7 +2,6 @@ import io
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
-from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
@@ -42,19 +41,8 @@ def generate_word(bill) -> bytes:
         run.font.size = Pt(size)
         return p
 
-    if parts["name"]:
-        centered(parts["name"], 16, True)
-        for line in parts["head"]:
-            centered(line)
-        border = OxmlElement("w:pBdr")
-        bottom = OxmlElement("w:bottom")
-        for key, value in (("val", "single"), ("sz", "8"), ("space", "4"), ("color", "000000")):
-            bottom.set(qn(f"w:{key}"), value)
-        border.append(bottom)
-        doc.paragraphs[-1]._p.get_or_add_pPr().insert(0, border)
-    else:
-        for _ in range(5):  # no details saved yet: leave room for a letterhead
-            para()
+    for _ in range(5):  # blank space for the letterhead
+        para()
     para()
     centered(parts["title"], 12, True)
     para()
@@ -90,9 +78,6 @@ def generate_word(bill) -> bytes:
     para()
     for line in parts["account"]:
         para(line)
-    if parts["tax_note"]:
-        para()
-        para(parts["tax_note"])
     section.footer_distance = Cm(1)
     note = section.footer.paragraphs[0]
     note.text = parts["footer"]

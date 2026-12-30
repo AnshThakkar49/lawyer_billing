@@ -46,8 +46,6 @@ from utils.word_generator import generate_word
 
 ACCOUNT_TYPES = ["S/B", "Current", "OD", "CC"]
 SUBJECTS = ["Genuineness Certificate", "Search Report", "Legal Opinion", "Valuation Report", "Other"]
-RCM_NOTE = ("GST on legal services by an advocate is payable by the recipient under reverse charge "
-            "(Notification No. 13/2017-Central Tax (Rate)).")
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 state = st.session_state
@@ -92,24 +90,6 @@ def bank_complete(bank):
     return all(bank[f] for f in ("bank_name", "branch", "account_number"))
 
 
-def my_details():
-    profile = db.get_profile()
-    fields = [("name", "Name", 100), ("qualification", "Qualification", 100), ("address", "Office address", 250),
-              ("phone", "Mobile", 40), ("email", "Email", 100), ("enrolment", "Bar Council enrolment no.", 40),
-              ("pan", "PAN", 10), ("gstin", "GSTIN (only if registered)", 15)]
-    with st.expander("My details (letterhead)", expanded=not profile.get("name")):
-        with st.form("profile"):
-            values = {k: st.text_input(label, profile.get(k, ""), max_chars=n).strip() for k, label, n in fields}
-            values["tax_note"] = st.text_area(
-                "Tax note printed on the bill (leave empty for none)",
-                profile.get("tax_note", RCM_NOTE), max_chars=300).strip()
-            if st.form_submit_button("Save my details", type="primary"):
-                if values["name"]:
-                    db.save_profile(values)
-                    st.rerun()
-                st.error("Name is required.")
-
-
 def csv_cell(value):
     text = str(value)
     # Stop spreadsheet programs from running a cell as a formula.
@@ -133,8 +113,6 @@ def bills_csv():
 def dashboard():
     st.title("⚖️ Lawyer Billing")
     st.button("➕ Generate Bill", type="primary", width="stretch", on_click=new_bill)
-
-    my_details()
 
     st.subheader("Banks")
     banks = db.list_banks()
@@ -258,7 +236,6 @@ def bill_form():
             "subject": subject.strip(), "client_name": client.strip(), "property_details": prop.strip(),
             "items": [{"description": d, "amount": float(a)} for d, a in filled],
             "total": total,
-            "issuer": db.get_profile(),
         }
         saved_id = None
         # With no number typed, retry if another screen took the next number first.
@@ -290,8 +267,6 @@ def preview():
     st.title(f"Bill {bill['bill_no']}/{bill['bill_year']}")
     st.caption("Saved.")
 
-    if not bill["issuer"]:  # saved before your details were entered
-        bill["issuer"] = db.get_profile()
     pdf = generate_pdf(bill)
     pages = pdf_pages(pdf)
     word_col, pdf_col, print_col = st.columns(3)
