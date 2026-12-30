@@ -2,6 +2,7 @@ import io
 
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
@@ -33,8 +34,30 @@ def generate_word(bill) -> bytes:
         p = para(f"{left}\t{right}")
         p.paragraph_format.tab_stops.add_tab_stop(TEXT_WIDTH, WD_TAB_ALIGNMENT.RIGHT)
 
-    for _ in range(5):  # letterhead space
-        para()
+    def centered(text, size=10, bold=False):
+        p = para()
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run = p.add_run(text)
+        run.bold = bold
+        run.font.size = Pt(size)
+        return p
+
+    if parts["name"]:
+        centered(parts["name"], 16, True)
+        for line in parts["head"]:
+            centered(line)
+        border = OxmlElement("w:pBdr")
+        bottom = OxmlElement("w:bottom")
+        for key, value in (("val", "single"), ("sz", "8"), ("space", "4"), ("color", "000000")):
+            bottom.set(qn(f"w:{key}"), value)
+        border.append(bottom)
+        doc.paragraphs[-1]._p.get_or_add_pPr().insert(0, border)
+    else:
+        for _ in range(5):  # no details saved yet: leave room for a letterhead
+            para()
+    para()
+    centered(parts["title"], 12, True)
+    para()
     two_sides(parts["ref"], parts["date"])
     para()
     for line in parts["to"]:
@@ -48,7 +71,7 @@ def generate_word(bill) -> bytes:
     para(parts["lead"])
     para()
 
-    rows = [(text, amount) for amount, text in parts["items"]]
+    rows = [parts["columns"]] + [(text, amount) for amount, text in parts["items"]]
     rows.append((parts["total_words"], parts["total"]))
     table = doc.add_table(rows=len(rows), cols=2)
     table.style = "Table Grid"
@@ -58,6 +81,8 @@ def generate_word(bill) -> bytes:
             cell.width = width
             cell.text = value
         row.cells[1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    for cell in table.rows[0].cells:
+        cell.paragraphs[0].runs[0].bold = True
 
     para()
     for line in parts["pay"]:
@@ -65,8 +90,11 @@ def generate_word(bill) -> bytes:
     para()
     for line in parts["account"]:
         para(line)
+    if parts["tax_note"]:
+        para()
+        para(parts["tax_note"])
     para()
-    two_sides("Thanks,", "Yours,")
+    centered(parts["footer"], 8)
 
     buf = io.BytesIO()
     doc.save(buf)

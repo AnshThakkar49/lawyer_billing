@@ -27,12 +27,29 @@ def bill_parts(bill) -> dict:
     if clean(bill.get("property_details")):
         client_line += f"  Property Located : {clean(bill['property_details'])},"
 
-    account = [f"{clean(bill['account_type'])} A/c. No. {clean(bill['account_number'])}",
-               clean(bill["bank_name"])]
+    me = {k: clean(v) for k, v in (bill.get("issuer") or {}).items()}
+    contact = "   |   ".join(p for p in (me.get("phone") and f"Mobile: {me['phone']}",
+                                        me.get("email") and f"Email: {me['email']}") if p)
+    head = [p for p in (me.get("qualification"), me.get("address"), contact,
+                        me.get("enrolment") and f"Enrolment No. {me['enrolment']}") if p]
+
+    account = [f"Account Holder: {me['name']}"] if me.get("name") else []
+    account += [f"{clean(bill['account_type'])} A/c. No. {clean(bill['account_number'])}",
+                f"{clean(bill['bank_name'])}, {clean(bill['branch'])}"]
     if bill.get("ifsc"):
         account.append(f"IFSC: {clean(bill['ifsc'])}")
+    if me.get("pan"):
+        account.append(f"PAN: {me['pan']}")
+    if me.get("gstin"):
+        account.append(f"GSTIN: {me['gstin']}")
 
     return {
+        "name": me.get("name", ""),
+        "head": head,
+        "title": "PROFESSIONAL FEE BILL",
+        "columns": ("Particulars", "Amount (Rs.)"),
+        "tax_note": me.get("tax_note", ""),
+        "footer": "This is a computer-generated bill and does not require a signature.",
         "ref": f"Ref.Pro.Bill No.{bill['bill_no']}/{bill['bill_year']}",
         "date": f"Date.{bill['bill_date']:%d/%m/%Y}",
         "to": ["To,", "The Branch Manager,", f"{clean(bill['bank_name'])},", branch_line],

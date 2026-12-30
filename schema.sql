@@ -33,3 +33,12 @@ CREATE TABLE IF NOT EXISTS bills (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (bill_year, bill_no)
 );
+
+-- Your own details for the letterhead. One row only.
+CREATE TABLE IF NOT EXISTS profile (
+    id   INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    data JSONB NOT NULL
+);
+
+-- Each bill keeps a copy of the details it was issued with.
+ALTER TABLE bills ADD COLUMN IF NOT EXISTS issuer JSONB NOT NULL DEFAULT '{}';

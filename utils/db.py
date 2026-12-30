@@ -12,7 +12,7 @@ load_dotenv(ROOT / ".env")
 BANK_FIELDS = ["bank_name", "branch", "taluka", "district",
                "account_type", "account_number", "ifsc"]
 BILL_FIELDS = ["bill_no", "bill_year", "bill_date", *BANK_FIELDS,
-               "subject", "client_name", "property_details", "items", "total"]
+               "subject", "client_name", "property_details", "items", "total", "issuer"]
 
 
 class DuplicateBillNumber(Exception):
@@ -57,13 +57,23 @@ def remove_bank(bank_id):
     _query("UPDATE banks SET active = FALSE WHERE id = %s", [bank_id])
 
 
+def get_profile():
+    rows = _query("SELECT data FROM profile WHERE id = 1")
+    return rows[0]["data"] if rows else {}
+
+
+def save_profile(data):
+    _query("INSERT INTO profile (id, data) VALUES (1, %s) "
+           "ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data", [Jsonb(data)])
+
+
 def next_bill_no(year):
     return _query("SELECT COALESCE(MAX(bill_no), 0) + 1 AS n FROM bills WHERE bill_year = %s", [year])[0]["n"]
 
 
 def save_bill(bill):
     """Insert the bill and its items in one statement. Returns the new id."""
-    values = [Jsonb(bill[f]) if f == "items" else bill[f] for f in BILL_FIELDS]
+    values = [Jsonb(bill[f]) if f in ("items", "issuer") else bill[f] for f in BILL_FIELDS]
     cols = ", ".join(BILL_FIELDS)
     marks = ", ".join(["%s"] * len(BILL_FIELDS))
     try:
