@@ -1,406 +1,289 @@
+import csv
+import hmac
+import io
+import os
+from datetime import date
+from decimal import Decimal
+
 import streamlit as st
-from datetime import date, datetime
 
-st.set_page_config(page_title="Lawyer Billing", page_icon="⚖️", layout="wide")
+st.set_page_config(page_title="Lawyer Billing", page_icon="⚖️", layout="centered")
 
-# ── Auth ─────────────────────────────────────────────────────────────────────
 
-def check_login():
-    if st.session_state.get("logged_in"):
-        return True
+def secret(name):
+    try:
+        return str(st.secrets.get(name, ""))
+    except FileNotFoundError:  # no secrets file at all
+        return ""
+
+
+# ── Login ────────────────────────────────────────────────────────────────────
+
+if not st.session_state.get("logged_in"):
     st.title("⚖️ Lawyer Billing")
-    st.subheader("Login")
-    pwd = st.text_input("Password", type="password")
-    if st.button("Login", use_container_width=True):
-        if pwd == st.secrets.get("APP_PASSWORD", ""):
-            st.session_state.logged_in = True
-            st.rerun()
-        else:
+    expected = secret("APP_PASSWORD")
+    if not expected:
+        st.error("Set APP_PASSWORD in .streamlit/secrets.toml, then reload this page.")
+        st.stop()
+    with st.form("login"):
+        password = st.text_input("Password", type="password")
+        if st.form_submit_button("Login", width="stretch"):
+            if hmac.compare_digest(password.encode(), expected.encode()):
+                st.session_state.logged_in = True
+                st.rerun()
             st.error("Incorrect password.")
-    return False
-
-
-if not check_login():
     st.stop()
 
-# ── Imports (after auth so secrets are loaded) ───────────────────────────────
+if secret("DATABASE_URL"):  # hosted deployments keep it in secrets
+    os.environ.setdefault("DATABASE_URL", secret("DATABASE_URL"))
 
-from utils.supabase_client import (
-    get_next_bill_no, get_accounts, save_bill, get_bills,
-    get_bill_items, save_account, update_account, delete_account,
-)
-from utils.word_generator import generate_word
-from utils.pdf_generator import generate_pdf
+from utils import db
 from utils.amount_words import amount_to_words
+from utils.bill_text import file_name, money
+from utils.pdf_generator import generate_pdf
+from utils.preview import pdf_pages, print_button_html
+from utils.word_generator import generate_word
 
-# ── Sidebar nav ──────────────────────────────────────────────────────────────
+ACCOUNT_TYPES = ["S/B", "Current", "OD", "CC"]
+SUBJECTS = ["Genuineness Certificate", "Search Report", "Legal Opinion", "Valuation Report", "Other"]
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
-st.sidebar.title("⚖️ Lawyer Billing")
-page = st.sidebar.radio(
-    "Menu",
-    ["Create Bill", "Bill History", "Manage Accounts"],
-    label_visibility="collapsed",
-)
+state = st.session_state
+state.setdefault("view", "dashboard")
+state.setdefault("form_id", 0)
+
+
+def go(view, **values):
+    state.view = view
+    state.update(values)
+
+
+def new_bill():
+    # A new form_id gives every widget a new key, so the form starts empty.
+    state.form_id += 1
+    state.rows = [0]
+    go("new")
+
+
+def bank_label(b):
+    return f"{b['bank_name']}, {b['branch']} · A/c {b['account_number']}"
+
+
+def bank_inputs(key, bank=None):
+    bank = bank or {}
+    left, right = st.columns(2)
+    values = {
+        "bank_name": left.text_input("Bank name", bank.get("bank_name", ""), key=f"{key}_name", max_chars=100),
+        "branch": right.text_input("Branch", bank.get("branch", ""), key=f"{key}_branch", max_chars=100),
+        "taluka": left.text_input("Taluka", bank.get("taluka", ""), key=f"{key}_taluka", max_chars=60),
+        "district": right.text_input("District", bank.get("district", ""), key=f"{key}_district", max_chars=60),
+        "account_number": left.text_input("Your account number", bank.get("account_number", ""), key=f"{key}_acc", max_chars=34),
+        "account_type": right.selectbox(
+            "Account type", ACCOUNT_TYPES, key=f"{key}_type",
+            index=ACCOUNT_TYPES.index(bank["account_type"]) if bank.get("account_type") in ACCOUNT_TYPES else 0),
+        "ifsc": left.text_input("IFSC (optional)", bank.get("ifsc", ""), key=f"{key}_ifsc", max_chars=11),
+    }
+    return {k: v.strip() for k, v in values.items()}
+
+
+def bank_complete(bank):
+    return all(bank[f] for f in ("bank_name", "branch", "account_number"))
+
+
+def csv_cell(value):
+    text = str(value)
+    # Stop spreadsheet programs from running a cell as a formula.
+    return "'" + text if text.startswith(("=", "+", "-", "@")) else text
+
+
+def bills_csv():
+    out = io.StringIO()
+    writer = csv.writer(out)
+    columns = ["bill_no", "bill_year", "bill_date", *db.BANK_FIELDS,
+               "subject", "client_name", "property_details", "total"]
+    writer.writerow(columns + ["items"])
+    for bill in db.search_bills(limit=None):
+        items = "; ".join(f"{i['description']} = {money(i['amount'])}" for i in bill["items"])
+        writer.writerow([csv_cell(bill[c]) for c in columns] + [csv_cell(items)])
+    return out.getvalue().encode("utf-8-sig")
+
+
+# ── Dashboard ────────────────────────────────────────────────────────────────
+
+def dashboard():
+    st.title("⚖️ Lawyer Billing")
+    st.button("➕ Generate Bill", type="primary", width="stretch", on_click=new_bill)
+
+    st.subheader("Banks")
+    banks = db.list_banks()
+    if not banks:
+        st.info("No banks yet. Add your first one below.")
+    for bank in banks:
+        with st.expander(bank_label(bank)):
+            values = bank_inputs(f"bank{bank['id']}", bank)
+            save, remove = st.columns(2)
+            if save.button("Save changes", key=f"save{bank['id']}", width="stretch"):
+                if bank_complete(values):
+                    db.update_bank(bank["id"], values)
+                    st.rerun()
+                st.error("Bank name, branch and account number are required.")
+            with remove.popover("Remove bank", width="stretch"):
+                st.write("Saved bills stay as they are.")
+                if st.button("Yes, remove", key=f"remove{bank['id']}"):
+                    db.remove_bank(bank["id"])
+                    st.rerun()
+
+    with st.expander("Add a bank"):
+        key = f"add{state.get('add_id', 0)}"
+        values = bank_inputs(key)
+        if st.button("Add bank", key=f"{key}_go", type="primary"):
+            if bank_complete(values):
+                db.add_bank(values)
+                state.add_id = state.get("add_id", 0) + 1
+                st.rerun()
+            st.error("Bank name, branch and account number are required.")
+
+    st.subheader("Saved bills")
+    text = st.text_input("Search by bill number, client or bank", key="search")
+    bills = db.search_bills(text)
+    if not bills:
+        st.info("No matching bills." if text else "No bills yet.")
+        return
+    for bill in bills:
+        info, button = st.columns([5, 1])
+        info.text(f"{bill['bill_no']}/{bill['bill_year']} · {bill['bill_date']:%d/%m/%Y} · "
+                  f"{bill['client_name']} · {bill['bank_name']} · ₹{money(bill['total'])}")
+        button.button("Open", key=f"open{bill['id']}", width="stretch",
+                      on_click=go, args=("preview",), kwargs={"bill_id": bill["id"]})
+    if len(bills) == 100:
+        st.caption("Showing the latest 100. Search to find older bills.")
+    st.download_button("Download all bills (backup)", data=bills_csv, on_click="ignore",
+                       file_name=f"bills_backup_{date.today()}.csv", mime="text/csv")
+
+
+# ── New bill ─────────────────────────────────────────────────────────────────
+
+def add_row():
+    state.rows.append(max(state.rows) + 1)
+
+
+def remove_row(row):
+    state.rows.remove(row)
+
+
+def bill_form():
+    st.button("← Dashboard", on_click=go, args=("dashboard",))
+    st.title("New bill")
+    banks = db.list_banks()
+    if not banks:
+        st.warning("Add a bank on the dashboard first.")
+        return
+    k = f"f{state.form_id}"
+    by_id = {b["id"]: b for b in banks}
+
+    bank_id = st.selectbox("Bank", list(by_id), index=None, placeholder="Choose the bank",
+                           format_func=lambda i: bank_label(by_id[i]), key=f"{k}_bank")
+    bank = by_id.get(bank_id)
+    if bank:
+        place = " ".join(p for p in (bank["branch"], bank["taluka"] and f"Ta. {bank['taluka']}",
+                                     bank["district"] and f"Di. {bank['district']}") if p)
+        st.text(f"To: The Branch Manager, {bank['bank_name']}, {place}\n"
+                f"Pay into: {bank['account_type']} A/c {bank['account_number']}  {bank['ifsc']}")
+
+    left, middle, right = st.columns(3)
+    bill_date = left.date_input("Date", date.today(), format="DD/MM/YYYY", key=f"{k}_date")
+    year = bill_date.year
+    bill_no = right.number_input("Bill no.", min_value=1, step=1, value=None,
+                                 placeholder=f"Auto ({db.next_bill_no(year)})", key=f"{k}_no")
+    middle.text_input("Year", str(year), disabled=True, key=f"{k}_year{year}")
+
+    subject = st.selectbox("Certificate type", SUBJECTS, key=f"{k}_subject")
+    if subject == "Other":
+        subject = st.text_input("Subject", key=f"{k}_custom", max_chars=150)
+    client = st.text_input("Client name", key=f"{k}_client", max_chars=200)
+    prop = st.text_area("Property details", key=f"{k}_property", max_chars=1000)
+
+    st.subheader("Items")
+    items = []
+    for row in state.rows:
+        d, a, x = st.columns([6, 3, 1], vertical_alignment="bottom")
+        description = d.text_input("Description", key=f"{k}_d{row}", max_chars=500)
+        amount = a.number_input("Amount (₹)", min_value=0.0, max_value=99_999_999.0,
+                                value=None, step=50.0, format="%.2f", key=f"{k}_a{row}")
+        x.button("✕", key=f"{k}_x{row}", help="Remove row", disabled=len(state.rows) == 1,
+                 on_click=remove_row, args=(row,))
+        items.append((description.strip(), Decimal(f"{amount or 0:.2f}")))
+    st.button("+ Add item", on_click=add_row)
+
+    total = sum((amount for _, amount in items), Decimal(0))
+    st.metric("Total", f"₹ {total:,.2f}")
+    if total:
+        st.caption(amount_to_words(total))
+
+    if not st.button("Generate bill", type="primary", width="stretch"):
+        return
+    filled = [(d, a) for d, a in items if d or a]
+    if not bank or not client.strip() or not subject.strip():
+        st.error("Choose a bank and fill in the client name and subject.")
+    elif not filled or any(not d or not a for d, a in filled):
+        st.error("Every item needs both a description and an amount.")
+    elif total >= Decimal("10000000000"):
+        st.error("The total is too large.")
+    else:
+        bill = {
+            **{f: bank[f] for f in db.BANK_FIELDS},
+            "bill_year": year, "bill_date": bill_date,
+            "subject": subject.strip(), "client_name": client.strip(), "property_details": prop.strip(),
+            "items": [{"description": d, "amount": float(a)} for d, a in filled],
+            "total": total,
+        }
+        saved_id = None
+        # With no number typed, retry if another screen took the next number first.
+        for _ in range(3):
+            bill["bill_no"] = bill_no or db.next_bill_no(year)
+            try:
+                saved_id = db.save_bill(bill)
+                break
+            except db.DuplicateBillNumber:
+                if bill_no:
+                    break
+        if saved_id is None:
+            st.error(f"Bill {bill['bill_no']}/{year} already exists. Change the bill number.")
+            return
+        go("preview", bill_id=saved_id)
+        st.rerun()
+
+
+# ── Preview ──────────────────────────────────────────────────────────────────
+
+def preview():
+    left, right = st.columns(2)
+    left.button("← Dashboard", on_click=go, args=("dashboard",), width="stretch")
+    right.button("➕ New bill", on_click=new_bill, width="stretch")
+    bill = db.get_bill(state.bill_id)
+    if not bill:
+        st.error("That bill was not found.")
+        return
+    st.title(f"Bill {bill['bill_no']}/{bill['bill_year']}")
+    st.caption("Saved.")
+
+    pdf = generate_pdf(bill)
+    pages = pdf_pages(pdf)
+    word_col, pdf_col, print_col = st.columns(3)
+    word_col.download_button("⬇ Download Word", generate_word(bill), file_name(bill, "docx"),
+                             DOCX_MIME, on_click="ignore", width="stretch")
+    pdf_col.download_button("⬇ Download PDF", pdf, file_name(bill, "pdf"),
+                            "application/pdf", on_click="ignore", width="stretch")
+    with print_col:
+        st.iframe(print_button_html(pages), height=44)
+    for page in pages:
+        with st.container(border=True):
+            st.image(page, width="stretch")
+
+
 if st.sidebar.button("Logout"):
-    st.session_state.logged_in = False
+    state.logged_in = False
+    state.view = "dashboard"
     st.rerun()
 
-# ═══════════════════════════════════════════════════════════════════════════════
-# PAGE: Create Bill
-# ═══════════════════════════════════════════════════════════════════════════════
-
-if page == "Create Bill":
-    st.title("Create New Bill")
-
-    today = date.today()
-    current_year = today.year
-
-    # Init session state for line items
-    if "items" not in st.session_state:
-        st.session_state.items = [{"description": "", "amount": 0.0}]
-
-    col1, col2 = st.columns(2)
-    with col1:
-        bill_no = st.number_input(
-            "Bill No",
-            min_value=1,
-            value=get_next_bill_no(current_year),
-            step=1,
-        )
-        bill_year = st.number_input("Bill Year", min_value=2000, max_value=2100, value=current_year, step=1)
-    with col2:
-        bill_date = st.date_input("Bill Date", value=today)
-
-    st.divider()
-    st.subheader("Recipient (Bank being billed)")
-
-    col1, col2 = st.columns(2)
-    with col1:
-        recipient_bank = st.text_input("Bank Name", placeholder="Central Bank of India")
-        branch = st.text_input("Branch", placeholder="Umata Branch")
-    with col2:
-        taluka = st.text_input("Taluka", placeholder="Visnagar")
-        district = st.text_input("District", placeholder="Mehsana")
-
-    st.divider()
-    st.subheader("Certificate / Subject")
-
-    SUBJECTS = [
-        "Genuineness Certificate",
-        "Search Report",
-        "Legal Opinion",
-        "Valuation Report",
-        "Other",
-    ]
-    subject_choice = st.selectbox("Certificate Type", SUBJECTS)
-    if subject_choice == "Other":
-        subject = st.text_input("Custom subject")
-    else:
-        subject = subject_choice
-
-    st.divider()
-    st.subheader("Client Details")
-
-    client_name = st.text_input("Client Name", placeholder="Jigneshaben Alpeshbharthi Goswami")
-    property_details = st.text_area(
-        "Property Details",
-        placeholder="R.S.No.2789 Plot No.30 of Village Visnagar Ta. Visnagar Di.Mehsana",
-        height=80,
-    )
-
-    st.divider()
-    st.subheader("Bill Items")
-
-    to_remove = None
-    for i, item in enumerate(st.session_state.items):
-        c1, c2, c3 = st.columns([5, 2, 1])
-        with c1:
-            st.session_state.items[i]["description"] = st.text_input(
-                "Description", value=item["description"], key=f"desc_{i}",
-                placeholder="Certified Copy of Sale Deed No.2226/2024"
-            )
-        with c2:
-            st.session_state.items[i]["amount"] = st.number_input(
-                "Amount (₹)", value=float(item["amount"]), min_value=0.0,
-                step=50.0, key=f"amt_{i}"
-            )
-        with c3:
-            st.write("")
-            st.write("")
-            if st.button("✕", key=f"del_{i}", help="Remove row") and len(st.session_state.items) > 1:
-                to_remove = i
-
-    if to_remove is not None:
-        st.session_state.items.pop(to_remove)
-        st.rerun()
-
-    if st.button("+ Add Item"):
-        st.session_state.items.append({"description": "", "amount": 0.0})
-        st.rerun()
-
-    total = sum(item["amount"] for item in st.session_state.items)
-    words = amount_to_words(total) if total > 0 else ""
-
-    col1, col2 = st.columns(2)
-    with col1:
-        st.metric("Total Amount", f"₹ {total:,.2f}")
-    with col2:
-        st.info(f"**In Words:** {words}")
-
-    st.divider()
-    st.subheader("Payment Account (Your Account)")
-
-    accounts = get_accounts()
-    if not accounts:
-        st.warning("No payee accounts saved. Add one in **Manage Accounts**.")
-        st.stop()
-
-    account_labels = [
-        f"{a['label']} — {a['account_type']} {a['account_number']}" for a in accounts
-    ]
-    default_idx = next((i for i, a in enumerate(accounts) if a.get("is_default")), 0)
-    selected_idx = st.selectbox("Select Account", range(len(account_labels)),
-                                format_func=lambda i: account_labels[i],
-                                index=default_idx)
-    selected_account = accounts[selected_idx]
-
-    st.divider()
-
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        generate = st.button("Generate & Save", type="primary", use_container_width=True)
-    with col2:
-        word_ph = st.empty()
-    with col3:
-        pdf_ph = st.empty()
-
-    if generate:
-        if not recipient_bank or not branch or not client_name or not subject:
-            st.error("Please fill in Bank Name, Branch, Client Name and Subject.")
-        elif total == 0:
-            st.error("Add at least one item with an amount.")
-        else:
-            bill_date_str = bill_date.strftime("%d/%m/%Y")
-            words = amount_to_words(total)
-
-            # Save to Supabase
-            bill_record = {
-                "bill_no": int(bill_no),
-                "bill_year": int(bill_year),
-                "bill_date": bill_date.isoformat(),
-                "recipient_bank": recipient_bank,
-                "branch": branch,
-                "taluka": taluka,
-                "district": district,
-                "subject": subject,
-                "client_name": client_name,
-                "property_details": property_details,
-                "payee_account_id": selected_account["id"],
-                "total_amount": total,
-                "amount_in_words": words,
-            }
-            items_to_save = [
-                {"description": it["description"], "amount": it["amount"]}
-                for it in st.session_state.items
-                if it["description"].strip()
-            ]
-
-            try:
-                bill_id = save_bill(bill_record, items_to_save)
-                st.success(f"Bill #{bill_no}/{bill_year} saved!")
-            except Exception as e:
-                st.error(f"Failed to save: {e}")
-                st.stop()
-
-            # Generate Word
-            word_bytes = generate_word(
-                bill_no=int(bill_no), bill_year=int(bill_year),
-                bill_date=bill_date_str,
-                recipient_bank=recipient_bank, branch=branch,
-                taluka=taluka, district=district,
-                subject=subject, client_name=client_name,
-                property_details=property_details,
-                items=items_to_save,
-                account=selected_account,
-                amount_in_words=words,
-            )
-            word_ph.download_button(
-                "⬇ Download Word",
-                data=word_bytes,
-                file_name=f"Bill_{bill_no}_{bill_year}_{client_name.split()[0]}.docx",
-                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                use_container_width=True,
-            )
-
-            # Generate PDF
-            pdf_bytes = generate_pdf(
-                bill_no=int(bill_no), bill_year=int(bill_year),
-                bill_date=bill_date_str,
-                recipient_bank=recipient_bank, branch=branch,
-                taluka=taluka, district=district,
-                subject=subject, client_name=client_name,
-                property_details=property_details,
-                items=items_to_save,
-                account=selected_account,
-                amount_in_words=words,
-            )
-            pdf_ph.download_button(
-                "⬇ Download PDF",
-                data=pdf_bytes,
-                file_name=f"Bill_{bill_no}_{bill_year}_{client_name.split()[0]}.pdf",
-                mime="application/pdf",
-                use_container_width=True,
-            )
-
-            # Reset items for next bill
-            st.session_state.items = [{"description": "", "amount": 0.0}]
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# PAGE: Bill History
-# ═══════════════════════════════════════════════════════════════════════════════
-
-elif page == "Bill History":
-    st.title("Bill History")
-
-    bills = get_bills()
-    if not bills:
-        st.info("No bills yet. Create your first bill.")
-    else:
-        for bill in bills:
-            acc = bill.get("payee_accounts") or {}
-            acc_label = f"{acc.get('account_type','')} {acc.get('account_number','')}" if acc else "—"
-            created = bill.get("created_at", "")[:10]
-            with st.expander(
-                f"Bill #{bill['bill_no']}/{bill['bill_year']}  |  {bill['client_name']}  |  {bill['recipient_bank']}  |  ₹{bill['total_amount']:,.0f}  |  {created}"
-            ):
-                col1, col2 = st.columns(2)
-                with col1:
-                    st.write(f"**Date:** {bill['bill_date']}")
-                    st.write(f"**Bank:** {bill['recipient_bank']}, {bill['branch']}")
-                    st.write(f"**Subject:** {bill['subject']}")
-                with col2:
-                    st.write(f"**Client:** {bill['client_name']}")
-                    st.write(f"**Property:** {bill.get('property_details', '')}")
-                    st.write(f"**Paid to:** {acc_label}")
-
-                items = get_bill_items(bill["id"])
-                if items:
-                    st.write("**Items:**")
-                    for it in items:
-                        st.write(f"- {it['description']}  —  ₹{it['amount']:,.0f}")
-
-                st.write(f"**Total:** ₹{bill['total_amount']:,.0f}  ({bill['amount_in_words']})")
-
-                # Re-generate downloads
-                bill_date_str = datetime.fromisoformat(bill["bill_date"]).strftime("%d/%m/%Y")
-                items_data = [{"description": it["description"], "amount": it["amount"]} for it in items]
-                account_data = acc if acc else {}
-
-                dcol1, dcol2 = st.columns(2)
-                with dcol1:
-                    word_bytes = generate_word(
-                        bill_no=bill["bill_no"], bill_year=bill["bill_year"],
-                        bill_date=bill_date_str,
-                        recipient_bank=bill["recipient_bank"], branch=bill["branch"],
-                        taluka=bill.get("taluka", ""), district=bill.get("district", ""),
-                        subject=bill["subject"], client_name=bill["client_name"],
-                        property_details=bill.get("property_details", ""),
-                        items=items_data, account=account_data,
-                        amount_in_words=bill["amount_in_words"],
-                    )
-                    st.download_button(
-                        "⬇ Word",
-                        data=word_bytes,
-                        file_name=f"Bill_{bill['bill_no']}_{bill['bill_year']}.docx",
-                        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                        key=f"word_{bill['id']}",
-                    )
-                with dcol2:
-                    pdf_bytes = generate_pdf(
-                        bill_no=bill["bill_no"], bill_year=bill["bill_year"],
-                        bill_date=bill_date_str,
-                        recipient_bank=bill["recipient_bank"], branch=bill["branch"],
-                        taluka=bill.get("taluka", ""), district=bill.get("district", ""),
-                        subject=bill["subject"], client_name=bill["client_name"],
-                        property_details=bill.get("property_details", ""),
-                        items=items_data, account=account_data,
-                        amount_in_words=bill["amount_in_words"],
-                    )
-                    st.download_button(
-                        "⬇ PDF",
-                        data=pdf_bytes,
-                        file_name=f"Bill_{bill['bill_no']}_{bill['bill_year']}.pdf",
-                        mime="application/pdf",
-                        key=f"pdf_{bill['id']}",
-                    )
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# PAGE: Manage Accounts
-# ═══════════════════════════════════════════════════════════════════════════════
-
-elif page == "Manage Accounts":
-    st.title("Manage Payee Accounts")
-    st.caption("These are YOUR bank accounts that appear on the bill for clients to pay into.")
-
-    accounts = get_accounts()
-
-    if accounts:
-        st.subheader("Existing Accounts")
-        for acc in accounts:
-            with st.expander(f"{acc['label']}  |  {acc['account_type']} {acc['account_number']}" + (" ★ Default" if acc.get("is_default") else "")):
-                c1, c2 = st.columns(2)
-                with c1:
-                    new_label = st.text_input("Label", value=acc["label"], key=f"lbl_{acc['id']}")
-                    new_type = st.selectbox("Account Type", ["S/B", "Current", "OD", "FD"],
-                                            index=["S/B", "Current", "OD", "FD"].index(acc["account_type"])
-                                            if acc["account_type"] in ["S/B", "Current", "OD", "FD"] else 0,
-                                            key=f"typ_{acc['id']}")
-                    new_no = st.text_input("Account Number", value=acc["account_number"], key=f"no_{acc['id']}")
-                with c2:
-                    new_bank = st.text_input("Bank Name (optional)", value=acc.get("bank_name") or "", key=f"bnk_{acc['id']}")
-                    new_ifsc = st.text_input("IFSC (optional)", value=acc.get("ifsc") or "", key=f"ifc_{acc['id']}")
-                    new_default = st.checkbox("Set as Default", value=acc.get("is_default", False), key=f"def_{acc['id']}")
-
-                uc1, uc2 = st.columns(2)
-                with uc1:
-                    if st.button("Update", key=f"upd_{acc['id']}"):
-                        update_account(acc["id"], {
-                            "label": new_label, "account_type": new_type,
-                            "account_number": new_no, "bank_name": new_bank or None,
-                            "ifsc": new_ifsc or None, "is_default": new_default,
-                        })
-                        st.success("Updated!")
-                        st.rerun()
-                with uc2:
-                    if st.button("Delete", key=f"dlt_{acc['id']}", type="secondary"):
-                        delete_account(acc["id"])
-                        st.rerun()
-
-    st.divider()
-    st.subheader("Add New Account")
-
-    with st.form("add_account"):
-        c1, c2 = st.columns(2)
-        with c1:
-            label = st.text_input("Label / Nickname", placeholder="e.g. SBI Savings")
-            acc_type = st.selectbox("Account Type", ["S/B", "Current", "OD", "FD"])
-            acc_no = st.text_input("Account Number")
-        with c2:
-            bank_name = st.text_input("Bank Name (optional)")
-            ifsc = st.text_input("IFSC Code (optional)")
-            is_default = st.checkbox("Set as Default Account")
-
-        if st.form_submit_button("Add Account", type="primary"):
-            if not label or not acc_no:
-                st.error("Label and Account Number are required.")
-            else:
-                save_account({
-                    "label": label, "account_type": acc_type,
-                    "account_number": acc_no,
-                    "bank_name": bank_name or None,
-                    "ifsc": ifsc or None,
-                    "is_default": is_default,
-                    "is_active": True,
-                })
-                st.success("Account added!")
-                st.rerun()
+{"dashboard": dashboard, "new": bill_form, "preview": preview}[state.view]()

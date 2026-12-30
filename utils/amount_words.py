@@ -1,3 +1,5 @@
+from decimal import ROUND_HALF_UP, Decimal
+
 _ones = [
     "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
     "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
@@ -6,41 +8,22 @@ _ones = [
 _tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"]
 
 
-def _below_thousand(n: int) -> str:
-    if n == 0:
-        return ""
-    elif n < 20:
+def _whole(n: int) -> str:
+    """Indian system: crore, lakh, thousand, hundred."""
+    for size, name in ((10_000_000, "Crore"), (100_000, "Lakh"), (1_000, "Thousand"), (100, "Hundred")):
+        if n >= size:
+            head = f"{_whole(n // size)} {name}"
+            return f"{head} {_whole(n % size)}".strip()
+    if n < 20:
         return _ones[n]
-    elif n < 100:
-        rest = _ones[n % 10]
-        return _tens[n // 10] + (" " + rest if rest else "")
-    else:
-        rest = _below_thousand(n % 100)
-        return _ones[n // 100] + " Hundred" + (" " + rest if rest else "")
+    return f"{_tens[n // 10]} {_ones[n % 10]}".strip()
 
 
-def amount_to_words(amount: float) -> str:
-    """Convert a numeric amount to Indian-system words e.g. 1700 → 'One Thousand Seven Hundred Only'"""
-    n = int(round(amount))
-    if n == 0:
-        return "Zero Only"
-
-    parts = []
-    crore = n // 10_000_000
-    n %= 10_000_000
-    lakh = n // 100_000
-    n %= 100_000
-    thousand = n // 1_000
-    n %= 1_000
-    rest = n
-
-    if crore:
-        parts.append(_below_thousand(crore) + " Crore")
-    if lakh:
-        parts.append(_below_thousand(lakh) + " Lakh")
-    if thousand:
-        parts.append(_below_thousand(thousand) + " Thousand")
-    if rest:
-        parts.append(_below_thousand(rest))
-
-    return " ".join(parts) + " Only"
+def amount_to_words(amount) -> str:
+    """1700 -> 'One Thousand Seven Hundred Only', 10.5 -> 'Ten and Fifty Paise Only'"""
+    total_paise = int((Decimal(str(amount)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    rupees, paise = divmod(total_paise, 100)
+    words = _whole(rupees) or "Zero"
+    if paise:
+        words += f" and {_whole(paise)} Paise"
+    return words + " Only"
